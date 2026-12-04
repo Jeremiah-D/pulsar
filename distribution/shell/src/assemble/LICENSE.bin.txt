@@ -314,16 +314,16 @@ The Apache Software License, Version 2.0
      - picocli-shell-jline3-4.7.7.jar
  * Jackson
      - jackson-annotations-2.21.jar
-     - jackson-core-2.21.8.jar
-     - jackson-databind-2.21.8.jar
-     - jackson-dataformat-yaml-2.21.8.jar
-     - jackson-jakarta-rs-base-2.21.8.jar
-     - jackson-jakarta-rs-json-provider-2.21.8.jar
-     - jackson-module-jakarta-xmlbind-annotations-2.21.8.jar
-     - jackson-module-jsonSchema-2.21.8.jar
-     - jackson-datatype-jdk8-2.21.8.jar
-     - jackson-datatype-jsr310-2.21.8.jar
-     - jackson-module-parameter-names-2.21.8.jar
+     - jackson-core-2.21.9.jar
+     - jackson-databind-2.21.9.jar
+     - jackson-dataformat-yaml-2.21.9.jar
+     - jackson-jakarta-rs-base-2.21.9.jar
+     - jackson-jakarta-rs-json-provider-2.21.9.jar
+     - jackson-module-jakarta-xmlbind-annotations-2.21.9.jar
+     - jackson-module-jsonSchema-2.21.9.jar
+     - jackson-datatype-jdk8-2.21.9.jar
+     - jackson-datatype-jsr310-2.21.9.jar
+     - jackson-module-parameter-names-2.21.9.jar
  * Caffeine -- caffeine-3.3.0.jar
  * Conscrypt -- conscrypt-openjdk-uber-2.8.0.jar
  * Gson
@@ -377,11 +377,13 @@ The Apache Software License, Version 2.0
     - netty-resolver-dns-native-macos-4.2.21.Final-osx-aarch_64.jar
     - netty-resolver-dns-native-macos-4.2.21.Final-osx-x86_64.jar
  * Prometheus client
-    - simpleclient-0.16.0.jar
-    - simpleclient_log4j2-0.16.0.jar
-    - simpleclient_tracer_common-0.16.0.jar
-    - simpleclient_tracer_otel-0.16.0.jar
-    - simpleclient_tracer_otel_agent-0.16.0.jar
+    - prometheus-metrics-config-1.8.0.jar
+    - prometheus-metrics-core-1.8.0.jar
+    - prometheus-metrics-model-1.8.0.jar
+    - prometheus-metrics-tracer-common-1.8.0.jar
+    - prometheus-metrics-tracer-initializer-1.8.0.jar
+    - prometheus-metrics-tracer-otel-1.8.0.jar
+    - prometheus-metrics-tracer-otel-agent-1.8.0.jar
  * Log4J
     - log4j-api-2.26.1.jar
     - log4j-core-2.26.1.jar
@@ -405,7 +407,7 @@ The Apache Software License, Version 2.0
   * AirCompressor
      - aircompressor-2.0.3.jar
  * AsyncHttpClient
-    - async-http-client-3.0.14.jar
+    - async-http-client-3.0.15.jar
  * Jetty
     - jetty-alpn-client-12.1.15.jar
     - jetty-client-12.1.15.jar
