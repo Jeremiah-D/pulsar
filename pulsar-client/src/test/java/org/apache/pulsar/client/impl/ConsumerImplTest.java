@@ -818,6 +818,138 @@ public class ConsumerImplTest {
         }
     }
 
+    @Test(timeOut = 10000)
+    public void testRedeliverExpiredMessagesRemovesExpiredMessageFromQueue() {
+        // The ack-timeout tracker holds the batch-discarded form of the id, so the expired message itself must
+        // still be removed from the queue instead of being delivered again when the broker replays its entry.
+        consumerConf = new ConsumerConfigurationData<>();
+        consumerConf.setSubscriptionType(SubscriptionType.Key_Shared);
+        consumerConf.setAckTimeoutMillis(1000);
+        createConsumer(consumerConf, "persistent://tenant/ns1/my-topic");
+        connectConsumer();
+        consumer.enqueueMessageAndCheckBatchReceive(mockIncomingMessage(new MessageIdImpl(1, 1, -1)));
+        consumer.enqueueMessageAndCheckBatchReceive(mockIncomingMessage(new MessageIdImpl(1, 2, -1)));
+        consumer.enqueueMessageAndCheckBatchReceive(mockIncomingMessage(new MessageIdImpl(1, 3, -1)));
+
+        consumer.redeliverUnacknowledgedMessages(Set.of(new MessageIdImpl(1, 1, -1)));
+
+        assertThat(consumer.incomingMessages.toList())
+                .extracting(Message::getMessageId)
+                .as("messages that did not expire stay queued, in their order")
+                .containsExactly(new MessageIdImpl(1, 2, -1), new MessageIdImpl(1, 3, -1));
+        assertThat(consumer.getTotalIncomingMessages()).as("number of queued messages").isEqualTo(2);
+        assertThat(consumer.getIncomingMessageSize()).as("size of queued messages").isEqualTo(200);
+    }
+
+    @Test(timeOut = 10000)
+    public void testRedeliverExpiredMessagesRemovesExpiredBatchMessageFromQueue() {
+        // The ack-timeout tracker holds one entry per batch, in batch-discarded form, so every message of the
+        // entry times out together: the expired batch message and the message behind it in the same entry are
+        // both removed, the message of the next entry stays queued.
+        consumerConf = new ConsumerConfigurationData<>();
+        consumerConf.setSubscriptionType(SubscriptionType.Key_Shared);
+        consumerConf.setAckTimeoutMillis(1000);
+        createConsumer(consumerConf, "persistent://tenant/ns1/my-topic");
+        connectConsumer();
+        MessageIdImpl expiredInBatch = new BatchMessageIdImpl(1, 1, -1, 0, 2, null);
+        MessageIdImpl nextInBatch = new BatchMessageIdImpl(1, 1, -1, 1, 2, null);
+        MessageIdImpl last = new MessageIdImpl(1, 2, -1);
+        consumer.enqueueMessageAndCheckBatchReceive(mockIncomingMessage(expiredInBatch));
+        consumer.enqueueMessageAndCheckBatchReceive(mockIncomingMessage(nextInBatch));
+        consumer.enqueueMessageAndCheckBatchReceive(mockIncomingMessage(last));
+
+        consumer.redeliverUnacknowledgedMessages(Set.of(new MessageIdImpl(1, 1, -1)));
+
+        assertThat(consumer.incomingMessages.toList())
+                .extracting(Message::getMessageId)
+                .as("only the message of an entry that is not redelivered stays queued")
+                .containsExactly(last);
+        assertThat(consumer.getTotalIncomingMessages()).as("number of queued messages").isEqualTo(1);
+    }
+
+    @Test(timeOut = 10000)
+    public void testRedeliverExpiredMessagesKeepsNextQueuedMessageOfSameEntry() {
+        // The redelivery set holds the expired message's own id. The message behind it is in the same entry at
+        // another batch index, and the application did not receive it yet. It stays queued: removing it would
+        // move its first delivery behind the last message.
+        consumerConf = new ConsumerConfigurationData<>();
+        consumerConf.setSubscriptionType(SubscriptionType.Key_Shared);
+        consumerConf.setAckTimeoutMillis(1000);
+        createConsumer(consumerConf, "persistent://tenant/ns1/my-topic");
+        connectConsumer();
+        MessageIdImpl expiredInBatch = new BatchMessageIdImpl(1, 2, -1, 0, 2, null);
+        MessageIdImpl nextInBatch = new BatchMessageIdImpl(1, 2, -1, 1, 2, null);
+        MessageIdImpl last = new MessageIdImpl(1, 3, -1);
+        consumer.enqueueMessageAndCheckBatchReceive(mockIncomingMessage(expiredInBatch));
+        consumer.enqueueMessageAndCheckBatchReceive(mockIncomingMessage(nextInBatch));
+        consumer.enqueueMessageAndCheckBatchReceive(mockIncomingMessage(last));
+
+        consumer.redeliverUnacknowledgedMessages(Set.of(expiredInBatch));
+
+        assertThat(consumer.incomingMessages.toList())
+                .extracting(Message::getMessageId)
+                .as("messages that the application did not receive yet stay queued, in their order")
+                .containsExactly(nextInBatch, last);
+        assertThat(consumer.getTotalIncomingMessages()).as("number of queued messages").isEqualTo(2);
+    }
+
+    @Test(timeOut = 10000)
+    public void testRedeliverExpiredMessagesRemovesNextQueuedMessageOfSameEntryReceivedBefore() {
+        // The redelivery set holds the expired message's own id. The message behind it is in the same entry at
+        // another batch index. The application received it before and did not acknowledge it, so the queued one
+        // is a second copy, and the broker redelivers it with its entry.
+        consumerConf = new ConsumerConfigurationData<>();
+        consumerConf.setSubscriptionType(SubscriptionType.Key_Shared);
+        consumerConf.setAckTimeoutMillis(1000);
+        createConsumer(consumerConf, "persistent://tenant/ns1/my-topic");
+        connectConsumer();
+        MessageIdImpl expiredInBatch = new BatchMessageIdImpl(1, 2, -1, 0, 2, null);
+        MessageIdImpl nextInBatch = new BatchMessageIdImpl(1, 2, -1, 1, 2, null);
+        MessageIdImpl last = new MessageIdImpl(1, 3, -1);
+        consumer.enqueueMessageAndCheckBatchReceive(mockIncomingMessage(expiredInBatch));
+        consumer.enqueueMessageAndCheckBatchReceive(mockIncomingMessage(nextInBatch));
+        consumer.enqueueMessageAndCheckBatchReceive(mockIncomingMessage(last));
+        consumer.getUnAckedMessageTracker().add(MessageIdAdvUtils.discardBatch(nextInBatch));
+
+        consumer.redeliverUnacknowledgedMessages(Set.of(expiredInBatch));
+
+        assertThat(consumer.incomingMessages.toList())
+                .extracting(Message::getMessageId)
+                .as("only the message of an entry that is not redelivered stays queued")
+                .containsExactly(last);
+        assertThat(consumer.getTotalIncomingMessages()).as("number of queued messages").isEqualTo(1);
+    }
+
+    @Test(timeOut = 10000)
+    public void testRedeliverExpiredMessagesKeepsNextQueuedMessageOfNonPersistentTopic() {
+        // All messages of a non-persistent topic have the same ledger and entry, so the id that the tracker
+        // holds can be the id of an earlier message. The broker does not redeliver the message behind the
+        // expired one.
+        consumerConf = new ConsumerConfigurationData<>();
+        consumerConf.setSubscriptionType(SubscriptionType.Key_Shared);
+        consumerConf.setAckTimeoutMillis(1000);
+        createConsumer(consumerConf, "non-persistent://tenant/ns1/my-topic");
+        connectConsumer();
+        MessageIdImpl expiredInBatch = new BatchMessageIdImpl(0, 0, -1, 0, 2, null);
+        MessageIdImpl nextInBatch = new BatchMessageIdImpl(0, 0, -1, 1, 2, null);
+        consumer.enqueueMessageAndCheckBatchReceive(mockIncomingMessage(expiredInBatch));
+        consumer.enqueueMessageAndCheckBatchReceive(mockIncomingMessage(nextInBatch));
+
+        consumer.redeliverUnacknowledgedMessages(Set.of(expiredInBatch));
+
+        assertThat(consumer.incomingMessages.toList())
+                .extracting(Message::getMessageId)
+                .as("the message of a non-persistent topic that did not expire stays queued")
+                .containsExactly(nextInBatch);
+        assertThat(consumer.getTotalIncomingMessages()).as("number of queued messages").isEqualTo(1);
+    }
+
+    private void connectConsumer() {
+        ClientCnx cnx = ClientTestFixtures.mockClientCnx();
+        doReturn(Commands.getCurrentProtocolVersion()).when(cnx).getRemoteEndpointProtocolVersion();
+        consumer.setClientCnx(cnx);
+    }
+
     @Test
     public void testCloseNotConnectedConsumerClosesInterceptorsOnce() throws Exception {
         ConsumerInterceptor<byte[]> interceptor = mock();
@@ -992,9 +1124,14 @@ public class ConsumerImplTest {
 
     @SuppressWarnings("unchecked")
     private static MessageImpl<byte[]> mockIncomingMessage(long entryId) {
+        return mockIncomingMessage(new MessageIdImpl(1, entryId, -1));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static MessageImpl<byte[]> mockIncomingMessage(MessageId messageId) {
         MessageImpl<byte[]> message = mock(MessageImpl.class);
         when(message.size()).thenReturn(100);
-        when(message.getMessageId()).thenReturn(new MessageIdImpl(1, entryId, -1));
+        when(message.getMessageId()).thenReturn(messageId);
         return message;
     }
 

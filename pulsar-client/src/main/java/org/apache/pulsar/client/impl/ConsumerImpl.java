@@ -3479,20 +3479,44 @@ public class ConsumerImpl<T> extends ConsumerBase<T> implements ConnectionHandle
     }
 
     private int removeExpiredMessagesFromQueue(Set<MessageId> messageIds) {
+        // The broker redelivers whole entries, so the other messages of an entry with an expired message come again
+        // with it.
+        Set<EntryKey> redeliveredEntries = new HashSet<>();
+        for (MessageId messageId : messageIds) {
+            MessageIdAdv messageIdAdv = (MessageIdAdv) messageId;
+            if (topicName.isPersistent()) {
+                redeliveredEntries.add(EntryKey.of(messageIdAdv));
+            }
+        }
+        // Only remove messages at the head of the queue, so that the messages behind them keep their order. Apart
+        // from the expired messages, a message of a redelivered entry is removed if the tracker still holds its id.
+        // The tracker normally holds an id from the time the application receives the message until it acknowledges
+        // it, so the queued one is then a second copy. Any other message stays, because the application may not
+        // have received it yet.
         int messagesFromQueue = 0;
         Message<T> message;
-        while (true) {
-            message = incomingMessages.pollIf(msg -> {
-                MessageId idPolled = NegativeAcksTracker.discardBatchAndPartitionIndex(msg.getMessageId());
-                return messageIds.contains(idPolled);
-            });
-            if (message == null) {
-                break;
+        while ((message = incomingMessages.pollIf(msg -> {
+            MessageIdAdv messageId = (MessageIdAdv) msg.getMessageId();
+            // The expired message itself: the set holds its own id, the batch-discarded form the ack-timeout
+            // tracker passes, or the partition-discarded form the negative-ack tracker passes.
+            if (messageIds.contains(msg.getMessageId())
+                    || messageIds.contains(MessageIdAdvUtils.discardBatch(messageId))
+                    || messageIds.contains(NegativeAcksTracker.discardBatchAndPartitionIndex(msg.getMessageId()))) {
+                return true;
             }
+            return redeliveredEntries.contains(EntryKey.of(messageId))
+                    && unAckedMessageTracker.contains(MessageIdAdvUtils.discardBatch(messageId));
+        })) != null) {
             discardIncomingMessage(message);
             messagesFromQueue++;
         }
         return messagesFromQueue;
+    }
+
+    private record EntryKey(long ledgerId, long entryId) {
+        static EntryKey of(MessageIdAdv messageId) {
+            return new EntryKey(messageId.getLedgerId(), messageId.getEntryId());
+        }
     }
 
     @Override
