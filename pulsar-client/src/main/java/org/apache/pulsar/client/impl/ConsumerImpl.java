@@ -3122,6 +3122,13 @@ public class ConsumerImpl<T> extends ConsumerBase<T> implements ConnectionHandle
 
             seekCount.incrementAndGet();
             clearIncomingMessages();
+            // The seek discards the queued messages, and the broker will not redeliver the discarded
+            // chunked messages with the same ids, so retire their chunk-id mappings here instead of
+            // leaving them in the map for the life of the consumer. This mirrors
+            // MultiTopicsConsumerImpl#redeliverUnacknowledgedMessages, which clears the same map when
+            // the outstanding messages are dropped; a message redelivered after a backward seek is
+            // registered again when it is received.
+            unAckedChunkedMessageIdSequenceMap.clear();
             CompletableFuture<Void> future = null;
             synchronized (this) {
                 if (!hasParentConsumer && cnx() == null) {

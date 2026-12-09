@@ -1567,6 +1567,45 @@ public class ConsumerImplTest {
         }
     }
 
+    /**
+     * A successful seek discards every message still in the receive queue, so the chunk-id mappings registered
+     * for those messages must go with it. A forward seek never redelivers those message ids, and without this
+     * the entries stay in the map for the life of the consumer.
+     */
+    @Test(timeOut = 30000)
+    public void testSeekRetiresUnackedChunkedMessageIdMappings() throws Exception {
+        createConsumer(consumerConf, PERSISTENT_TOPIC, null);
+        consumer.expireTimeOfIncompleteChunkedMessageMillis = 0L;
+        ClientCnx cnx = ClientTestFixtures.mockClientCnx();
+        doAnswer(invocation -> {
+            invocation.<ByteBuf>getArgument(0).release();
+            return CompletableFuture.completedFuture(null);
+        }).when(cnx).sendRequestWithId(any(ByteBuf.class), anyLong());
+
+        byte[] original = new byte[4096];
+        new Random(3).nextBytes(original);
+        byte[] compressed = zlibCompress(original);
+        int split = compressed.length / 2;
+        deliverChunk(cnx, "uuid-seek", 0, 2, compressed.length, CompressionType.ZLIB, original.length,
+                Arrays.copyOfRange(compressed, 0, split));
+        deliverChunk(cnx, "uuid-seek", 1, 2, compressed.length, CompressionType.ZLIB, original.length,
+                Arrays.copyOfRange(compressed, split, compressed.length));
+
+        Awaitility.await().untilAsserted(() -> assertThat(consumer.numMessagesInQueue()).isEqualTo(1));
+        Message<byte[]> message = consumer.incomingMessages.peek();
+        assertThat(message).isNotNull();
+        assertThat(consumer.unAckedChunkedMessageIdSequenceMap.containsKey(message.getMessageId()))
+                .as("chunk ids registered with the unack tracker").isTrue();
+
+        consumer.setClientCnx(cnx);
+        consumer.setState(HandlerState.State.Ready);
+        CompletableFuture<Void> seek = consumer.seekAsync(1L);
+        assertThat(seek).isCompleted();
+        assertThat(consumer.numMessagesInQueue()).as("seek discards the queued message").isZero();
+        assertThat(consumer.unAckedChunkedMessageIdSequenceMap)
+                .as("seek retires the chunk-id mappings of the discarded messages").isEmpty();
+    }
+
     @DataProvider
     public Object[][] decompressionFailures() {
         return new Object[][] {
